@@ -1,2 +1,9 @@
 ---
 # handlers file for sa-ruby
+
+- name: Reload nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+  when: docker_test is not defined
+  become: true
