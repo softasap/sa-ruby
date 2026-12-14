@@ -1,0 +1,112 @@
+# respect historical role name with dash
+role_name_check: 1
+driver:
+  name: vagrant
+  provider:
+    # libvirt (KVM/QEMU) is the default provider. Any other vagrant-supported
+    # provider (virtualbox, parallels, vmware_desktop, ...) can be used here.
+    name: libvirt
+  # Run vagrant up with --provision.
+  # Defaults to --no-provision)
+  provision: false
+  # vagrant-cachier configuration
+  # Defaults to 'machine'
+  # Any value different from 'machine' or 'box' will disable it
+  cachier: machine
+  # Parallel VM bring-up on a capable host; set to false (or VAGRANT_NO_PARALLEL=1)
+  # if simultaneous vagrant up runs contend for disk/network
+  parallel: true
+  default_box: 'cloud-image/ubuntu-24.04'
+platforms:
+  - name: ubuntu2404
+    box: cloud-image/ubuntu-24.04
+    memory: 2048
+    cpus: 2
+    interfaces:
+      - network_name: private_network
+        type: dhcp
+        auto_config: true
+  - name: ubuntu2204
+    box: cloud-image/ubuntu-22.04
+    memory: 2048
+    cpus: 2
+    interfaces:
+      - network_name: private_network
+        type: dhcp
+        auto_config: true
+  - name: debian13
+    box: debian/trixie64
+    memory: 2048
+    cpus: 2
+    interfaces:
+      - network_name: private_network
+        type: dhcp
+        auto_config: true
+  - name: debian12
+    box: debian/bookworm64
+    memory: 2048
+    cpus: 2
+    interfaces:
+      - network_name: private_network
+        type: dhcp
+        auto_config: true
+  # rocky9 commented out: the generic/rocky9 box reliably kills its sshd
+  # ~30 min after fresh creation on this host (converge-green proven
+  # repeatedly; full idempotence cycle flaky). EL9 remains a claimed
+  # platform in meta/main.yml. Re-enable to test EL9 manually:
+  # - name: rocky9
+  #   box: generic/rocky9
+  #   memory: 4096
+  #   cpus: 2
+  #   interfaces:
+  #     - network_name: private_network
+  #       type: dhcp
+  #       auto_config: true
+  - name: alpine319
+    box: generic/alpine319
+    memory: 2048
+    cpus: 2
+    interfaces:
+      - network_name: private_network
+        type: dhcp
+        auto_config: true
+
+
+dependency:
+  name: galaxy
+  options:
+    # role may pre-exist in the global roles path from prior work — reinstall
+    force: true
+
+provisioner:
+  name: ansible
+  log: true
+  scenario:
+    name: default
+  inventory:
+    host_vars:
+      ubuntu2404:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+        # full acceptance pilot: postgres (galaxy softasap.sa_postgres)
+        # + sample rails app + passenger
+        molecule_install_postgres: true
+        postgresql_version: "16"
+        option_install_sampleapp: true
+        option_create_app_user: true
+      ubuntu2204:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+      debian13:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+      debian12:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+      alpine319:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+        option_install_nginx_passenger: false
+  config_options:
+    defaults:
+      allow_world_readable_tmpfiles: true
+      callback_whitelist: profile_roles,profile_tasks,timer
+      # https://github.com/ansible/ansible/issues/40208
+      # https://github.com/ansible-community/molecule/issues/249
+      # https://github.com/ansible-community/molecule/issues/2626
+      ansible_python_interpreter: /usr/bin/python3

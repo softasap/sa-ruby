@@ -1,8 +1,10 @@
 ---
+# Legacy entry point. Run with:
+#   ansible-playbook -e role_under_test=sa-ruby tests/test.yml
 - hosts: all
-  roles:
-    - {
-        role: "role_under_test",
-        ruby_install_setsystem: false,
-        docker_test: true
-      }
+  vars:
+    ansible_python_interpreter: auto
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: "{{ role_under_test }}"

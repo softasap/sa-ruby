@@ -1,34 +1,68 @@
 ---
 # tasks file for sa-ruby
-  - debug: msg="Tasks section"
 
-  - name: Playbook | package dependencies + cache update
-    apt: pkg={{ item }} state=present force="yes"  update_cache="yes"
-    with_items: "{{needed_packages}}"
-    become: yes
-    tags:
-      - travis_1
+- name: Ruby | Select build packages for the package family
+  ansible.builtin.set_fact:
+    build_packages: >-
+      {{ build_packages_debian if ansible_os_family == 'Debian'
+         else build_packages_alpine if ansible_os_family == 'Alpine'
+         else build_packages_redhat }}
 
-  - include_tasks: 'ch_ruby.yml'
-    tags:
-      - travis_2
+- name: Ruby | Build dependencies (Debian)
+  ansible.builtin.apt:
+    name: "{{ build_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  when: ansible_os_family == 'Debian'
+  become: true
 
+- name: Ruby | EL — check CRB repository state
+  ansible.builtin.command: dnf repolist enabled
+  register: crb_repolist
+  changed_when: false
+  failed_when: false
+  when: ansible_os_family == 'RedHat'
+  become: true
 
-  - include_tasks: 'ruby_install.yml'
-    tags:
-      - travis_2
+- name: Ruby | EL — enable CRB (libyaml-devel, gdbm-devel live there)
+  ansible.builtin.command: dnf config-manager --set-enabled crb
+  when:
+    - ansible_os_family == 'RedHat'
+    - "'crb' not in crb_repolist.stdout"
+  changed_when: true
+  become: true
 
+- name: Ruby | EL — install epel-release (best effort)
+  ansible.builtin.package:
+    name: epel-release
+    state: present
+  failed_when: false
+  when: ansible_os_family == 'RedHat'
+  become: true
 
-  - include_tasks: 'ruby.yml'
-    tags:
-      - travis_3
+- name: Ruby | Build dependencies (other families)
+  ansible.builtin.package:
+    name: "{{ build_packages }}"
+    state: present
+  when: ansible_os_family != 'Debian'
+  become: true
 
+- name: Ruby | Install chruby
+  ansible.builtin.include_tasks: ch_ruby.yml
 
-  - include_tasks: 'nginx_passenger.yml'
-    when: option_install_nginx_passenger
-    tags:
-      - travis_4
+- name: Ruby | Install ruby-install
+  ansible.builtin.include_tasks: ruby_install.yml
 
+- name: Ruby | Compile ruby {{ ruby_version }}
+  ansible.builtin.include_tasks: ruby.yml
 
-  - include_tasks: 'ruby_app_stub.yml'
-    when: option_install_sampleapp
+- name: Ruby | nginx + passenger (Debian family)
+  ansible.builtin.include_tasks: nginx_passenger.yml
+  when:
+    - option_install_nginx_passenger | bool
+    - ansible_os_family == 'Debian'
+
+- name: Ruby | Sample app stub
+  ansible.builtin.include_tasks: ruby_app_stub.yml
+  when: option_install_sampleapp | bool

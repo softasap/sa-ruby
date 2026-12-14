@@ -1,0 +1,152 @@
+---
+# sa-ruby verify playbook. Role defaults are NOT visible here —
+# expected values are hardcoded; keep in sync with defaults/main.yml.
+- name: Verify role under test
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | chruby binary present
+      ansible.builtin.stat:
+        path: /usr/local/bin/chruby-exec
+      register: chruby_bin
+
+    - name: Verify | ruby-install binary present
+      ansible.builtin.stat:
+        path: /usr/local/bin/ruby-install
+      register: rubyinstall_bin
+
+    - name: Verify | compiled ruby binary present
+      ansible.builtin.stat:
+        path: /opt/rubies/ruby-3.4.13/bin/ruby
+      register: ruby_bin
+
+    - name: Verify | chruby profile script present
+      ansible.builtin.stat:
+        path: /etc/profile.d/chruby.sh
+      register: chruby_profile
+
+    - name: Verify | ruby version output
+      ansible.builtin.command: /opt/rubies/ruby-3.4.13/bin/ruby -v
+      register: ruby_version_out
+      changed_when: false
+
+    - name: Verify | assert toolchain installed
+      ansible.builtin.assert:
+        that:
+          - chruby_bin.stat.exists
+          - rubyinstall_bin.stat.exists
+          - ruby_bin.stat.exists
+          - chruby_profile.stat.exists
+          - "'ruby 3.4.13' in ruby_version_out.stdout"
+        fail_msg: >-
+          ruby toolchain check failed: chruby={{ chruby_bin.stat.exists }}
+          ruby-install={{ rubyinstall_bin.stat.exists }}
+          ruby={{ ruby_bin.stat.exists }}
+          profile={{ chruby_profile.stat.exists }}
+          version={{ ruby_version_out.stdout }}
+
+    - name: Verify | collect package facts (Debian)
+      ansible.builtin.package_facts:
+        manager: auto
+      when: ansible_os_family == 'Debian'
+
+    - name: Verify | nginx + passenger installed (Debian)
+      ansible.builtin.assert:
+        that:
+          - "'nginx' in ansible_facts.packages"
+          - "'passenger' in ansible_facts.packages"
+        fail_msg: "nginx/passenger missing on Debian host"
+      when:
+        - ansible_os_family == 'Debian'
+        - option_install_nginx_passenger | default(true) | bool
+
+    - name: Verify | nginx config syntax (Debian)
+      ansible.builtin.command: /usr/sbin/nginx -t
+      register: nginx_config_test
+      changed_when: false
+      failed_when: nginx_config_test.rc != 0
+      when:
+        - ansible_os_family == 'Debian'
+        - option_install_nginx_passenger | default(true) | bool
+
+    - name: Verify | nginx service active (systemd only)
+      ansible.builtin.command: /usr/bin/systemctl is-active nginx
+      register: nginx_service
+      changed_when: false
+      failed_when: false
+      when:
+        - ansible_os_family == 'Debian'
+        - option_install_nginx_passenger | default(true) | bool
+        - docker_test is not defined
+        - ansible_facts['service_mgr'] == 'systemd'
+
+    - name: Verify | assert nginx service active
+      ansible.builtin.assert:
+        that:
+          - nginx_service.stdout | trim == 'active'
+        fail_msg: "nginx service not active: {{ nginx_service.stdout }}"
+      when: nginx_service is not skipped
+
+    - name: Verify | postgres service active (acceptance hosts)
+      ansible.builtin.command: /usr/bin/systemctl is-active postgresql
+      register: pg_service
+      changed_when: false
+      failed_when: false
+      when:
+        - molecule_install_postgres | default(false) | bool
+        - ansible_facts['service_mgr'] == 'systemd'
+
+    - name: Verify | assert postgres active
+      ansible.builtin.assert:
+        that:
+          - pg_service.stdout | trim == 'active'
+        fail_msg: "postgres not active: {{ pg_service.stdout }}"
+      when: pg_service is not skipped
+
+    - name: Verify | sample app dir (acceptance hosts)
+      ansible.builtin.stat:
+        path: /var/www/app
+      register: app_dir
+      when: option_install_sampleapp | default(false) | bool
+
+    - name: Verify | sample app database.yml (acceptance hosts)
+      ansible.builtin.stat:
+        path: /var/www/app/config/database.yml
+      register: app_dbconf
+      when: option_install_sampleapp | default(false) | bool
+
+    - name: Verify | sample app nginx vhost (acceptance hosts)
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/app.conf
+      register: app_vhost
+      when: option_install_sampleapp | default(false) | bool
+
+    - name: Verify | assert sample app artifacts
+      ansible.builtin.assert:
+        that:
+          - app_dir.stat.exists
+          - app_dbconf.stat.exists
+          - app_vhost.stat.exists
+        fail_msg: "sample app artifacts missing"
+      when: option_install_sampleapp | default(false) | bool
+
+    - name: Verify | passenger_ruby points at compiled ruby (Debian)
+      ansible.builtin.command: grep -F "passenger_ruby /opt/rubies/ruby-3.4.13/bin/ruby" /etc/nginx/conf.d/mod-http-passenger.conf
+      register: passenger_ruby_line
+      changed_when: false
+      when:
+        - ansible_os_family == 'Debian'
+        - option_install_nginx_passenger | default(true) | bool
+
+    - name: Verify | version report
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          os: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+          ruby: "{{ ruby_version_out.stdout | trim }}"
+          chruby: "v{{ chruby_version | default('0.3.9') }} (binary check)"

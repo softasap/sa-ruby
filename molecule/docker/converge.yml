@@ -1,0 +1,25 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+
+  vars:
+    ansible_python_interpreter: auto
+
+  pre_tasks:
+    - name: Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Display OS family
+      ansible.builtin.debug:
+        var: ansible_os_family
+
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: "{{ role_under_test | default('role_under_test') }}"
+      vars:
+        firewall_used: docker
+        docker_test: true
+        preferred_python_version: "3"

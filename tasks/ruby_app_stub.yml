@@ -1,153 +1,111 @@
 ---
+# Sample app stub: generates a fresh minimal rails app (postgres database)
+# instead of pinning a third-party repository — always current, no repo rot.
+# Requires a postgres reachable at app_db_host (e.g. co-applied
+# softasap.sa_postgres) and option_create_app_user matching app_db_* vars.
 
-  - name: APP STUB | Dependencies
-    apt: pkg={{ item }} state=present force="yes"  update_cache="yes"
-    when: ansible_system == "Linux"
-    with_items: "{{app_dependencies}}"
-    become: yes
-    tags: app_stub
+# ruby binds live in the chruby install dir; no system ruby is compiled by
+# default, so every app command must get the compiled ruby first on PATH
+# (bundler binstubs use #!/usr/bin/env ruby)
 
-  - name: APP STUB | link node globally
-    file: src="/usr/bin/nodejs" dest="/usr/bin/node" state=link
-    become: yes
-    tags: app_stub
+- name: APP STUB | Dependencies
+  ansible.builtin.apt:
+    name: "{{ app_dependencies }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  when: ansible_os_family == 'Debian'
+  become: true
 
-  - name: APP STUB | Install gem dependencies
-    shell: "gem install --no-rdoc --no-ri {{item}}"
-    with_items:
-      - sqlite3
-    become: yes
-    tags: app_stub
+- name: APP STUB | Check for existing app
+  ansible.builtin.stat:
+    path: "{{ app_base_dir }}/{{ app_short_name }}/bin/rails"
+  register: app_present
 
-  - name: APP STUB | Re-create base app directory
-    file: path={{app_base_dir}} state=absent
-    become: yes
-    tags: app_stub
+# wipe only when the app is genuinely absent — an unconditional re-create
+# would make every converge non-idempotent (rebuild each run)
+- name: APP STUB | Re-create base app directory
+  ansible.builtin.file:
+    path: "{{ app_base_dir }}"
+    state: absent
+  when: not app_present.stat.exists
+  become: true
 
-  - name: APP STUB | Create directories
-    file: path={{item}} state=directory mode=0755 owner={{ansible_user_id}} group={{ansible_user_id}}
-    with_items: "{{app_directories}}"
-    become: yes
-    tags: app_stub
+- name: APP STUB | Create directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+    owner: "{{ ansible_user_id }}"
+    group: "{{ ansible_user_id }}"
+  loop: "{{ app_directories }}"
+  when: not app_present.stat.exists
+  become: true
 
-  - name: APP STUB | Create .ssh directory
-    file: path={{ssh_dir}}/.ssh state=directory mode=700 owner={{ansible_user_id}} group={{ansible_user_id}}
-    when: app_repository_keyname is defined
-    become: yes
-    tags: app_stub
+- name: APP STUB | Install rails gem
+  # no install_dir: it overrides GEM_HOME and hides gems from the ruby's
+  # default lookup (.../lib/ruby/gems/3.4.0); PATH selects the right ruby
+  community.general.gem:
+    name: rails
+    state: present
+    user_install: false
+  environment:
+    PATH: "{{ rubies_location }}/ruby-{{ ruby_version }}/bin:{{ ansible_env.PATH }}"
+  become: true
 
-  - name: APP STUB | Copy private deployment key
-    copy: src="{{root_dir}}/components/git/{{app_repository_keyname}}" dest="{{ssh_dir}}/.ssh/{{app_repository_keyname}}" mode=600 owner={{ansible_user_id}} group={{ansible_user_id}}
-    when: app_repository_keyname is defined
-    become: yes
-    tags: app_stub
+- name: APP STUB | Generate fresh rails app ({{ app_short_name }})
+  become: true
+  ansible.builtin.command: >-
+    {{ rubies_location }}/ruby-{{ ruby_version }}/bin/rails new
+    {{ app_short_name }}
+    --database=postgresql
+    --skip-git
+    --skip-docker
+    --skip-kamal
+    --skip-solid
+    --skip-bootsnap
+    --skip-test
+    --skip-system-test
+    --skip-action-mailer
+    --skip-action-mailbox
+    --skip-action-text
+    --skip-active-storage
+    --skip-jbuilder
+    --skip-ci
+  args:
+    chdir: "{{ app_base_dir }}"
+    creates: "{{ app_base_dir }}/{{ app_short_name }}/bin/rails"
+  environment:
+    PATH: "{{ rubies_location }}/ruby-{{ ruby_version }}/bin:{{ ansible_env.PATH }}"
 
-  - name: APP STUB | Copy public deployment key
-    copy: src="{{root_dir}}/components/git/{{app_repository_keyname}}.pub" dest="{{ssh_dir}}/.ssh/{{app_repository_keyname}}.pub" mode=644 owner={{ansible_user_id}} group={{ansible_user_id}}
-    when: app_repository_keyname is defined
-    become: yes
-    tags: app_stub
+- name: APP STUB | database.yml
+  ansible.builtin.template:
+    src: app/database.yml.j2
+    dest: "{{ app_base_dir }}/{{ app_short_name }}/config/database.yml"
+    mode: "0644"
+  become: true
 
-  - name: APP STUB | Touch and set permission of known_hosts
-    file: path={{ssh_dir}}/.ssh/known_hosts state=touch mode=644 owner={{ansible_user_id}} group={{ansible_user_id}}
-    when: app_repository_keyname is defined
-    become: yes
-    tags: app_stub
+- name: APP STUB | DB create + migrate
+  # fresh rails apps have no migrations, so db:prepare never writes
+  # db/schema.rb — use an explicit marker file for the re-run guard
+  ansible.builtin.shell: >-
+    {{ rubies_location }}/ruby-{{ ruby_version }}/bin/bundle exec rails db:prepare
+    && touch db/.prepared
+  args:
+    chdir: "{{ app_base_dir }}/{{ app_short_name }}"
+    creates: "{{ app_base_dir }}/{{ app_short_name }}/db/.prepared"
+    executable: /bin/bash
+  environment:
+    PATH: "{{ rubies_location }}/ruby-{{ ruby_version }}/bin:{{ ansible_env.PATH }}"
+    RAILS_ENV: "{{ app_env }}"
+    DATABASE_URL: "postgres://{{ app_db_user }}:{{ app_db_password }}@{{ app_db_host }}/{{ app_db_name }}"
+    SECRET_KEY_BASE: "{{ app_secret }}"
+    DOMAIN_NAME: "{{ app_domain }}"
 
-  - name: APP STUB | Checkout app with key
-    git: repo="{{app_repository}}" dest="{{app_base_dir}}" accept_hostkey="yes" force="yes" key_file="{{ssh_dir}}/.ssh/{{app_repository_keyname}}" depth="1"
-    when: app_repository_keyname is defined
-    tags: app_stub
-
-
-  - name: APP STUB | Checkout app without key
-    git: repo="{{app_repository}}" dest="{{app_base_dir}}" accept_hostkey="yes" force="yes"
-    when: app_repository_keyname is not defined
-    tags: app_stub
-
-  - name: APP STUB | Install global rails gem
-    shell: gem install --no-rdoc --no-ri rails
-    become: yes
-    tags: app_stub
-
-  - name: APP STUB | Eliminate ruby req
-    lineinfile: dest="{{app_base_dir}}/Gemfile" regexp="^(\s*)*ruby" line="ruby '{{ruby_version}}'"
-    tags: app_stub
-
-  - name: APP STUB | gem therubyracer - uglifyjs
-    lineinfile: dest="{{app_base_dir}}/Gemfile" regexp="^(\s*)*gem 'therubyracer'" line="gem 'therubyracer', :platforms => :ruby" insertafter="^group :production do"
-    tags: app_stub
-
-  - name: APP STUB | gem execjs - uglifyjs
-    lineinfile: dest="{{app_base_dir}}/Gemfile" regexp="^(\s*)*gem 'execjs'" line="gem 'execjs'" insertafter="^group :production do"
-    tags: app_stub
-
-  - name: APP STUB | gem pg
-    lineinfile: dest="{{app_base_dir}}/Gemfile" regexp="^(\s*)*gem 'pg'" line="gem 'pg'" insertafter="^group :production do"
-    tags: app_stub
-
-  - name: APP STUB | Run bundle install --path .bundle/gems --binstubs .bundle/bin
-    shell: bundle install  --path .bundle/gems --binstubs .bundle/bin
-    args:
-      chdir: "{{app_base_dir}}"
-    tags: app_stub
-
-  - name: APP STUB | Generate rake secret
-    shell: bundle exec rake secret
-    args:
-      chdir: "{{app_base_dir}}"
-    when: app_secret is not defined
-    register: rake_secret
-
-  - set_fact:
-      app_secret: "{{rake_secret.stdout}}"
-    when: app_secret is not defined
-    tags: app_stub
-
-  # - name: APP STUB | set .env
-  #   template: src="{{root_dir}}/components/app/dotenv.j2" dest="{{app_base_dir}}/.env"
-  #   tags: app_stub
-
-# Fix deprecation notice
-#    - name: APP STUB | Migrate environments/production.rb
-#      lineinfile: dest="{{app_base_dir}}/config/environments/{{app_env}}.rb" regexp="^(\s*)*config.serve_static_assets" line="  config.serve_static_files = true "
-#      tags: app_stub
-
-  - name: APP STUB | database.yml
-    template: src="{{root_dir}}/templates/app/database.yml.j2" dest="{{app_base_dir}}/config/database.yml"
-    become: yes
-    tags: app_stub
-
-
-
-  - name: APP STUB | Precompile assets
-    shell: bundle exec rake assets:precompile
-    args:
-      chdir: "{{app_base_dir}}"
-    environment:
-      RAILS_ENV: "{{app_env}}"
-      DATABASE_URL: "postgres://{{app_db_user}}:{{app_db_password}}@{{app_db_host}}/{{app_db_name}}"
-      SECRET_KEY_BASE: "{{app_secret}}"
-      DOMAIN_NAME: "{{app_domain}}"
-    tags: app_stub
-
-  - name: APP STUB | DB Migrate
-    shell: bundle exec rake db:migrate
-    args:
-      chdir: "{{app_base_dir}}"
-    environment:
-      RAILS_ENV: "{{app_env}}"
-      DATABASE_URL: "postgres://{{app_db_user}}:{{app_db_password}}@{{app_db_host}}/{{app_db_name}}"
-      SECRET_KEY_BASE: "{{app_secret}}"
-      DOMAIN_NAME: "{{app_domain}}"
-    tags: app_stub
-
-  - name: APP STUB | Nginx conf
-    template: src="{{root_dir}}/templates/nginx_app.conf.j2" dest="/etc/nginx/sites-enabled/{{app_short_name}}.conf"
-    become: yes
-    tags: app_stub
-
-  - name: Nginx | Reload
-    service: name=nginx state=reloaded
-    become: yes
-    tags: app_stub
+- name: APP STUB | Nginx vhost
+  ansible.builtin.template:
+    src: nginx_app.conf.j2
+    dest: "/etc/nginx/sites-enabled/{{ app_short_name }}.conf"
+    mode: "0644"
+  become: true
+  notify: Reload nginx

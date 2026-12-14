@@ -1,0 +1,38 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+
+  pre_tasks:
+    - name: Wait for cloud-init to settle on freshly created boxes
+      # generic/rocky9 self-reboots under compile load when converge collides
+      # with first-boot background activity; give it a bounded settle window
+      ansible.builtin.shell: timeout 300 cloud-init status --wait || true
+      changed_when: false
+      failed_when: false
+
+    - name: Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Pre tasks debug
+      ansible.builtin.debug:
+        msg: "Pre tasks section for {{ ansible_host }}"
+
+    - name: Set default facts
+      ansible.builtin.set_fact:
+        remote_ip_address: "{{ ansible_host }}"
+
+    - name: Include default vars
+      ansible.builtin.include_vars:
+        file: "vars/molecule_vars.yml"
+
+  tasks:
+    - name: Provision postgres via companion role (acceptance)
+      ansible.builtin.include_role:
+        name: softasap.sa_postgres
+      when: molecule_install_postgres | default(false) | bool
+
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: "{{ role_under_test }}"

@@ -1,0 +1,76 @@
+---
+# sa-ruby verify playbook for the docker scenario.
+# No systemd-dependent assertions (containers may lack systemd as PID 1;
+# role handlers skip nginx reloads when docker_test is defined).
+- name: Verify role under test (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | chruby binary present
+      ansible.builtin.stat:
+        path: /usr/local/bin/chruby-exec
+      register: chruby_bin
+
+    - name: Verify | ruby-install binary present
+      ansible.builtin.stat:
+        path: /usr/local/bin/ruby-install
+      register: rubyinstall_bin
+
+    - name: Verify | compiled ruby binary present
+      ansible.builtin.stat:
+        path: /opt/rubies/ruby-3.4.13/bin/ruby
+      register: ruby_bin
+
+    - name: Verify | chruby profile script present
+      ansible.builtin.stat:
+        path: /etc/profile.d/chruby.sh
+      register: chruby_profile
+
+    - name: Verify | ruby version output
+      ansible.builtin.command: /opt/rubies/ruby-3.4.13/bin/ruby -v
+      register: ruby_version_out
+      changed_when: false
+
+    - name: Verify | assert toolchain installed
+      ansible.builtin.assert:
+        that:
+          - chruby_bin.stat.exists
+          - rubyinstall_bin.stat.exists
+          - ruby_bin.stat.exists
+          - chruby_profile.stat.exists
+          - "'ruby 3.4.13' in ruby_version_out.stdout"
+        fail_msg: >-
+          ruby toolchain check failed: chruby={{ chruby_bin.stat.exists }}
+          ruby-install={{ rubyinstall_bin.stat.exists }}
+          ruby={{ ruby_bin.stat.exists }}
+          profile={{ chruby_profile.stat.exists }}
+          version={{ ruby_version_out.stdout }}
+
+    - name: Verify | collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | nginx + passenger installed
+      ansible.builtin.assert:
+        that:
+          - "'nginx' in ansible_facts.packages"
+          - "'passenger' in ansible_facts.packages"
+        fail_msg: "nginx/passenger missing in container"
+
+    - name: Verify | nginx config syntax
+      ansible.builtin.command: /usr/sbin/nginx -t
+      register: nginx_config_test
+      changed_when: false
+      failed_when: nginx_config_test.rc != 0
+
+    - name: Verify | version report
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          os: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+          ruby: "{{ ruby_version_out.stdout | trim }}"

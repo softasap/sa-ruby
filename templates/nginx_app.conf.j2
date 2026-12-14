@@ -7,5 +7,6 @@ server {
   {% endfor %}
 
   passenger_app_env {{app_env}};
-  root {{app_www_root}};
+  # generated app lives in app_base_dir/app_short_name (see ruby_app_stub.yml)
+  root {{ app_base_dir }}/{{ app_short_name }}/public;
 }
