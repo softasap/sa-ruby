@@ -22,3 +22,4 @@ __pycache__/
 tempfile
 .venv
 zcode.json
+.python-version
