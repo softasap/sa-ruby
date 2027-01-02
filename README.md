@@ -1,6 +1,6 @@
 # sa-ruby
 
-[![CI](https://github.com/softasap/sa-ruby/actions/workflows/ci.yml/badge.svg)](https://github.com/softasap/sa-ruby/actions/workflows/ci.yml)
+[![Build Status](https://github.com/softasap/sa-ruby/workflows/CI/badge.svg?event=push)](https://github.com/softasap/sa-ruby/actions?query=workflow%3ACI)
 
 Ansible role that provisions a source-built ruby stack:
 
